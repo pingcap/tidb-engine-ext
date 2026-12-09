@@ -102,11 +102,16 @@ enum RequestResult {
 
 impl RaftStoreProxy {
     pub fn cluster_raftstore_version(&self) -> RaftstoreVer {
+        // Discriminants match the FFI enum RaftstoreVer in ProxyFFI.h.
+        const _: () = assert!(RaftstoreVer::Uncertain as u8 == 0);
+        const _: () = assert!(RaftstoreVer::V1 as u8 == 1);
+        const _: () = assert!(RaftstoreVer::V2 as u8 == 2);
+
         // The cached version is independent of the rest of the proxy state.
         match self.cluster_raftstore_ver.load(Ordering::Relaxed) {
-            ver if ver == RaftstoreVer::Uncertain as u8 => RaftstoreVer::Uncertain,
-            ver if ver == RaftstoreVer::V1 as u8 => RaftstoreVer::V1,
-            ver if ver == RaftstoreVer::V2 as u8 => RaftstoreVer::V2,
+            0 => RaftstoreVer::Uncertain,
+            1 => RaftstoreVer::V1,
+            2 => RaftstoreVer::V2,
             ver => unreachable!("invalid raftstore version: {}", ver),
         }
     }

@@ -5,6 +5,7 @@ use std::sync::{
     Arc, RwLock,
 };
 
+use crossbeam_utils::atomic::AtomicCell;
 use encryption::DataKeyManager;
 use pd_client::PdClient;
 use tikv_util::error;
@@ -22,13 +23,16 @@ use super::{
 
 pub type Eng = Box<dyn RaftStoreProxyEngineTrait + Sync + Send>;
 
+// Snapshot preprocessing needs lock-free version reads.
+const _: () = assert!(AtomicCell::<RaftstoreVer>::is_lock_free());
+
 pub struct RaftStoreProxy {
     status: AtomicU8,
     key_manager: Option<Arc<DataKeyManager>>,
     read_index_client: Option<Box<dyn read_index_helper::ReadIndex>>,
     raftstore_proxy_engine: RwLock<Option<Eng>>,
     pd_client: Option<Arc<dyn PdClient>>,
-    cluster_raftstore_ver: RwLock<RaftstoreVer>,
+    cluster_raftstore_ver: AtomicCell<RaftstoreVer>,
     proxy_config_str: String,
 }
 
@@ -47,7 +51,7 @@ impl RaftStoreProxy {
             read_index_client,
             raftstore_proxy_engine: RwLock::new(raftstore_proxy_engine),
             pd_client,
-            cluster_raftstore_ver: RwLock::new(RaftstoreVer::Uncertain),
+            cluster_raftstore_ver: AtomicCell::new(RaftstoreVer::Uncertain),
             proxy_config_str,
         }
     }
@@ -102,7 +106,7 @@ enum RequestResult {
 
 impl RaftStoreProxy {
     pub fn cluster_raftstore_version(&self) -> RaftstoreVer {
-        *self.cluster_raftstore_ver.read().unwrap()
+        self.cluster_raftstore_ver.load()
     }
 
     fn request_for_raftstore_version(
@@ -182,7 +186,7 @@ impl RaftStoreProxy {
             has_need_retry |= need_retry;
 
             if res != RaftstoreVer::Uncertain {
-                *self.cluster_raftstore_ver.write().unwrap() = res;
+                self.cluster_raftstore_ver.store(res);
                 rt.shutdown_timeout(std::time::Duration::from_millis(1));
                 return RequestResult::OK;
             }
@@ -202,7 +206,7 @@ impl RaftStoreProxy {
     /// Or set the result to Uncertain if timeout.
     pub fn refresh_cluster_raftstore_version(&mut self, timeout_ms: i64) -> bool {
         // We don't use information stored in `GlobalReplicationState` to decouple.
-        *self.cluster_raftstore_ver.write().unwrap() = RaftstoreVer::Uncertain;
+        self.cluster_raftstore_ver.store(RaftstoreVer::Uncertain);
         let mut retry_count: u64 = 0;
         const RETRY_LIMIT: u64 = 60;
         let stores = loop {

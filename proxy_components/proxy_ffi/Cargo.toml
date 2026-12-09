@@ -32,6 +32,7 @@ openssl-vendored = [
 external-jemalloc = []
 
 [dependencies]
+crossbeam-utils = { workspace = true }
 encryption = { workspace = true }
 openssl = { workspace = true } # TODO only for feature
 engine_rocks = { workspace = true }
